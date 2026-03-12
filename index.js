@@ -289,7 +289,14 @@ var swaves5 = R.random_int(250,high-250);console.log(swaves5);
 //var rotated = R.random_dec()
 
 
-for (z = 0; z < stacks; z++) {
+var features = {};
+var renderTime;
+
+(async () => {
+
+    paper.view.autoUpdate = false;
+
+    for (z = 0; z < stacks; z++) {
     px=0; py=0;pz=pz+prange;
     
 
@@ -321,8 +328,10 @@ for (z = 0; z < stacks; z++) {
         sheet[z].translate(canvasCenter.subtract(layerCenter));
         var group = new Group(sheet[z]);
         console.log(z)//Show layer completed in console
-    
-}//end z loop
+
+        paper.view.update();
+        await new Promise(resolve => setTimeout(resolve, 0));
+    }//end z loop
 
 
 
@@ -353,7 +362,7 @@ function normalizeAndTransformLayer(z) {
 //--------- Finish up the preview ----------------------- 
 
     // Build the features and trigger an fxhash preview
-    var features = {};
+    features = {};
     features.Size =  ~~(wide/100/ratio)+" x "+~~(high/100/ratio)+" inches";
     features.Width = ~~(wide/100/ratio);
     features.Height = ~~(high/100/ratio);
@@ -379,16 +388,36 @@ function normalizeAndTransformLayer(z) {
 
 
 
-     //send to studio.shawnkemp.art
-     if(new URLSearchParams(window.location.search).get('skart')){sendAllExports()}; 
+ //Begin send to studio.shawnkemp.art **************************************************************
+     studioAPI.setApiBase('https://studio-shawnkemp-art.vercel.app');
+     if(new URLSearchParams(window.location.search).get('skart')){sendAllExports()};
+//End send to studio.shawnkemp.art **************************************************************
 
-     async function sendAllExports() {
+
+      var finalTime = new Date().getTime();
+    renderTime = (finalTime - initialTime)/1000
+    console.log ('Render took : ' +  renderTime.toFixed(2) + ' seconds' );
+
+    paper.view.autoUpdate = true;
+    paper.view.update();
+
+})();
+
+async function sendAllExports() {
+
         paper.view.update();
-        await sendCanvasToBubbleAPI(myCanvas, $fx.hash);
-        await sendSVGToBubbleAPI($fx.hash);
+        // Send canvas as PNG
+        await studioAPI.sendCanvas(myCanvas, $fx.hash, $fx.hash+".png");
+
+        // Send SVG
+        await studioAPI.sendSVG(project.exportSVG({asString: true}), $fx.hash, $fx.hash+".svg");
+
         // send colors
         var content = JSON.stringify(features,null,2);
-        await sendTextToBubbleAPI("Colors-"+$fx.hash, content)
+
+        // Send text/JSON
+        await studioAPI.sendText(JSON.stringify(colors), $fx.hash, "Colors-"+$fx.hash+".json");
+
         // 2. Add frame
         floatingframe();
         paper.view.update();
@@ -403,7 +432,8 @@ function normalizeAndTransformLayer(z) {
             woodframe.style = { fillColor: frameOptions[i].hex };
             var fileName = "Framed" + frameOptions[i].name + "-" + $fx.hash;
             paper.view.update();
-            await sendCanvasToBubbleAPI(myCanvas, fileName);
+
+            await studioAPI.sendCanvas(myCanvas,  $fx.hash, fileName+".png");
         }
         // 4. Remove frame
         floatingframe();
@@ -420,7 +450,9 @@ function normalizeAndTransformLayer(z) {
             sheet[z].selected = true;
         }
         paper.view.update();
-        await sendSVGToBubbleAPI("Blueprint-" + $fx.hash);
+
+        // Send SVG
+        await studioAPI.sendSVG(project.exportSVG({asString: true}), $fx.hash, "Blueprint-" + $fx.hash+".svg");
         // 6. Plotting SVG
         for (var z = 0; z < stacks; z++) {
             sheet[z].style = {
@@ -436,21 +468,22 @@ function normalizeAndTransformLayer(z) {
         for (var z = 0; z < stacks; z++) {
             if (z < stacks - 1) {
                 for (var zs = z + 1; zs < stacks; zs++) {
-                    sheet[z] = sheet[z].subtract(sheet[zs]);
-                    sheet[z].previousSibling.remove();
+                    var _old = sheet[z];
+                    sheet[z] = clipSubtract(sheet[z], sheet[zs]);
+                    _old.remove();
                 }
             }
         }
         paper.view.update();
-        await sendSVGToBubbleAPI("Plotting-" + $fx.hash);
-        sendFeaturesAPI(features);
+        // Send SVG
+        await studioAPI.sendSVG(project.exportSVG({asString: true}), $fx.hash, "Plotting-" + $fx.hash+".svg");
+
+        // Send features
+        await studioAPI.sendFeatures($fx.hash, features);
+
         console.log("All exports sent!");
+        studioAPI.signalComplete();
     }
-
-      var finalTime = new Date().getTime();
-    var renderTime = (finalTime - initialTime)/1000
-    console.log ('Render took : ' +  renderTime.toFixed(2) + ' seconds' );
-
 
         async function refreshit() {
         await new Promise(resolve => setTimeout(resolve, 5000)); // 3 sec
@@ -459,25 +492,89 @@ function normalizeAndTransformLayer(z) {
         window.open('./index.html?testing=true', '_blank');
         }
 
-//vvvvvvvvvvvvvvv PROJECT FUNCTIONS vvvvvvvvvvvvvvv 
+//vvvvvvvvvvvvvvv CLIPPER BOOLEAN ENGINE vvvvvvvvvvvvvvv
+var CLIP_SCALE = 100;   // Integer precision for Clipper (100 = 0.01 unit resolution)
+var CLIP_FLATTEN = 0.1; // Bezier-to-polygon tolerance (lower = smoother, more points)
+
+function _toClipperPaths(paperItem) {
+    var clone = paperItem.clone({ insert: false });
+    clone.flatten(CLIP_FLATTEN);
+    var children = (clone.className === 'CompoundPath') ? clone.children : [clone];
+    var result = [];
+    for (var i = 0; i < children.length; i++) {
+        var segs = children[i].segments;
+        if (segs.length < 3) continue;
+        var pts = new Array(segs.length);
+        for (var j = 0; j < segs.length; j++) {
+            pts[j] = { X: Math.round(segs[j].point.x * CLIP_SCALE),
+                       Y: Math.round(segs[j].point.y * CLIP_SCALE) };
+        }
+        result.push(pts);
+    }
+    clone.remove();
+    return result;
+}
+
+function _fromClipperPaths(clipperPaths) {
+    if (!clipperPaths || clipperPaths.length === 0) return new Path();
+    var compound = new CompoundPath({});
+    for (var i = 0; i < clipperPaths.length; i++) {
+        var pts = clipperPaths[i];
+        if (pts.length < 3) continue;
+        var paperPts = new Array(pts.length);
+        for (var j = 0; j < pts.length; j++) {
+            paperPts[j] = new Point(pts[j].X / CLIP_SCALE, pts[j].Y / CLIP_SCALE);
+        }
+        compound.addChild(new Path({ segments: paperPts, closed: true, insert: false }));
+    }
+    // Use non-zero winding — matches Paper.js canvas default and Clipper's output orientation.
+    // CleanPolygons removes near-degenerate edges that can cause winding flips at fine tolerances.
+    ClipperLib.Clipper.CleanPolygons(clipperPaths, 0.5);
+    compound.reorient(true, true);
+    return compound;
+}
+
+function _clipBool(a, b, clipType) {
+    var savedStyle = a.style;
+    var clipper = new ClipperLib.Clipper();
+    clipper.AddPaths(_toClipperPaths(a), ClipperLib.PolyType.ptSubject, true);
+    clipper.AddPaths(_toClipperPaths(b), ClipperLib.PolyType.ptClip, true);
+    var solution = new ClipperLib.Paths();
+    clipper.Execute(clipType, solution,
+        ClipperLib.PolyFillType.pftNonZero,
+        ClipperLib.PolyFillType.pftNonZero);
+    var result = _fromClipperPaths(solution);
+    result.style = savedStyle;
+    return result;
+}
+
+function clipUnite(a, b)     { return _clipBool(a, b, ClipperLib.ClipType.ctUnion); }
+function clipSubtract(a, b)  { return _clipBool(a, b, ClipperLib.ClipType.ctDifference); }
+function clipIntersect(a, b) { return _clipBool(a, b, ClipperLib.ClipType.ctIntersection); }
+//^^^^^^^^^^^^^ END CLIPPER BOOLEAN ENGINE ^^^^^^^^^^^^^
+
+
+//vvvvvvvvvvvvvvv PROJECT FUNCTIONS vvvvvvvvvvvvvvv
  
 function wavebase(z){
-    start = new Point((wide/2-columnWidth/2),0) 
+    start = new Point((wide/2-columnWidth/2),0)
     size = new Size(columnWidth, high)
     path = new Path.Rectangle(start,size)
-    sheet[z] = sheet[z].unite(path);
+    var _old = sheet[z];
+    sheet[z] = clipUnite(sheet[z], path);
+    _old.remove();
     path.remove();
-    project.activeLayer.children[project.activeLayer.children.length-2].remove();
 }
 
 function circleFrame(z){
     outsideframe = new Path.Rectangle(new Point(1,1),new Size(wide-2, high-2))
     path = new Path.Circle(new Point(wide/2, high/2), wide/2-framewidth);
-    path2 = outsideframe.subtract(path);
+    path2 = clipSubtract(outsideframe, path);
     outsideframe.remove();path.remove();
-    sheet[z] = sheet[z].unite(path2);
+    var _old = sheet[z];
+    sheet[z] = clipUnite(sheet[z], path2);
+    _old.remove();
     path2.remove();
-    project.activeLayer.children[project.activeLayer.children.length-2].remove();
 }
 
 function waveCut(z){
@@ -492,9 +589,10 @@ function waveCut(z){
     lines.scale(1+noise.get(z), new Point(wide/2, sliceLine));
     mesh = PaperOffset.offsetStroke(lines, (z+1)*gap, { cap: 'round',strokeWidth: 1 })
     lines.remove();
-    sheet[z] = (sheet[z].subtract(mesh));
-    mesh.remove();  
-    project.activeLayer.children[project.activeLayer.children.length-2].remove();
+    var _old = sheet[z];
+    sheet[z] = clipSubtract(sheet[z], mesh);
+    _old.remove();
+    mesh.remove();
 }
 
 function squiggleCut(z,centerline){
@@ -531,9 +629,10 @@ function squiggleCut(z,centerline){
     //lines.scale(Math.floor(.9+noise.get(z)), new Point(wide/2, centerline));
     mesh = PaperOffset.offsetStroke(lines, (stacks-z)*7, { cap: 'round',strokeWidth: 1 })
     lines.remove();
-    sheet[z] = (sheet[z].unite(mesh));
-    mesh.remove();  
-    project.activeLayer.children[project.activeLayer.children.length-2].remove();
+    var _old = sheet[z];
+    sheet[z] = clipUnite(sheet[z], mesh);
+    _old.remove();
+    mesh.remove();
 }
 
 
@@ -549,7 +648,7 @@ function floatingframe(){
   if (framegap.isEmpty()){
         var outsideframe = new Path.Rectangle(new Point(0, 0),new Size(~~(wide+frameReveal*2), ~~(high+frameReveal*2)), framradius)
         var insideframe = new Path.Rectangle(new Point(frameReveal, frameReveal),new Size(wide, high)) 
-        framegap = outsideframe.subtract(insideframe);
+        framegap = clipSubtract(outsideframe, insideframe);
         outsideframe.remove();insideframe.remove();
         framegap.scale(2.2);
         framegap.position = new Point(paper.view.viewSize.width/2, paper.view.viewSize.height/2);
@@ -559,7 +658,7 @@ function floatingframe(){
     if (woodframe.isEmpty()){
         var outsideframe = new Path.Rectangle(new Point(0, 0),new Size(wide+frameWide*2+frameReveal*2, high+frameWide*2+frameReveal*2), framradius)
         var insideframe = new Path.Rectangle(new Point(frameWide, frameWide),new Size(wide+frameReveal*2, high+frameReveal*2)) 
-        woodframe = outsideframe.subtract(insideframe);
+        woodframe = clipSubtract(outsideframe, insideframe);
         outsideframe.remove();insideframe.remove();
         woodframe.scale(2.2);
         woodframe.position = new Point(paper.view.viewSize.width/2, paper.view.viewSize.height/2);
@@ -577,32 +676,35 @@ function rangeInt(range,x,y,z){
 
 // Add shape s to sheet z
 function join(z,s){
-    sheet[z] = (s.unite(sheet[z]));
+    var _old = sheet[z];
+    sheet[z] = clipUnite(s, sheet[z]);
     s.remove();
-    project.activeLayer.children[project.activeLayer.children.length-2].remove();
+    _old.remove();
 }
 
 // Subtract shape s from sheet z
 function cut(z,s){
-    sheet[z] = sheet[z].subtract(s);
+    var _old = sheet[z];
+    sheet[z] = clipSubtract(sheet[z], s);
+    _old.remove();
     s.remove();
-    project.activeLayer.children[project.activeLayer.children.length-2].remove();
 }
 
 function drawFrame(z){
     var outsideframe = new Path.Rectangle(new Point(0, 0),new Size(wide, high), framradius)
-    var insideframe = new Path.Rectangle(new Point(framewidth, framewidth),new Size(wide-framewidth*2, high-framewidth*2)) 
-    sheet[z] = outsideframe.subtract(insideframe);
+    var insideframe = new Path.Rectangle(new Point(framewidth, framewidth),new Size(wide-framewidth*2, high-framewidth*2))
+    sheet[z] = clipSubtract(outsideframe, insideframe);
     outsideframe.remove();insideframe.remove();
 }
 
 
-function solid(z){ 
+function solid(z){
     outsideframe = new Path.Rectangle(new Point(1,1),new Size(wide-1, high-1), framradius)
     //outsideframe = new Path.Circle(new Point(wide/2),wide/2)
-    sheet[z] = sheet[z].unite(outsideframe);
+    var _old = sheet[z];
+    sheet[z] = clipUnite(sheet[z], outsideframe);
+    _old.remove();
     outsideframe.remove();
-    project.activeLayer.children[project.activeLayer.children.length-2].remove();
 }
 
 
@@ -611,23 +713,24 @@ function frameIt(z,round){
     //Trim to size
     var outsideframe = new Path.Rectangle(new Point(0, 0),new Size(wide, high), framradius)
     if (round==1){var outsideframe = new Path.Circle(new Point(wide/2, wide/2),wide/2)};
-    sheet[z] = outsideframe.intersect(sheet[z]);
+    var _old = sheet[z];
+    sheet[z] = clipIntersect(outsideframe, sheet[z]);
     outsideframe.remove();
-    project.activeLayer.children[project.activeLayer.children.length-2].remove();
+    _old.remove();
 
     //Make sure there is still a solid frame
     var outsideframe = new Path.Rectangle(new Point(0, 0),new Size(wide, high), framradius)
-    var insideframe = new Path.Rectangle(new Point(framewidth, framewidth),new Size(wide-framewidth*2, high-framewidth*2)) 
+    var insideframe = new Path.Rectangle(new Point(framewidth, framewidth),new Size(wide-framewidth*2, high-framewidth*2))
     if (round==1){var outsideframe = new Path.Circle(new Point(wide/2, wide/2),wide/2);}
     if (round==1){var insideframe = new Path.Circle(new Point(wide/2, wide/2),wide/2-framewidth);}
 
-    var frame = outsideframe.subtract(insideframe);
+    var frame = clipSubtract(outsideframe, insideframe);
     outsideframe.remove();insideframe.remove();
-    sheet[z] = sheet[z].unite(frame);
+    var _old2 = sheet[z];
+    sheet[z] = clipUnite(sheet[z], frame);
+    _old2.remove();
     frame.remove();
-    project.activeLayer.children[project.activeLayer.children.length-2].remove();
-     
-    
+
     sheet[z].style = {fillColor: colors[z].Hex, strokeColor: linecolor.Hex, strokeWidth: 1*ratio,shadowColor: new Color(0,0,0,[0.3]),shadowBlur: 20,shadowOffset: new Point((stacks-z)*2.3, (stacks-z)*2.3)};
 }
 
@@ -748,10 +851,11 @@ document.addEventListener('keypress', (event) => {
             for (z=0;z<stacks;z++){
                 if (z<stacks-1){
                     for (zs=z+1;zs<stacks;zs++){
-                        sheet[z] = sheet[z].subtract(sheet[zs]);
-                        sheet[z].previousSibling.remove();
+                        var _old = sheet[z];
+                        sheet[z] = clipSubtract(sheet[z], sheet[zs]);
+                        _old.remove();
                     }
-                } 
+                }
                 console.log("optimizing")
             }
         }
