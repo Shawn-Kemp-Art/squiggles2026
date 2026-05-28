@@ -605,11 +605,15 @@ function squiggleCut(z,centerline){
     if (maxamp>200){maxamp=200}
     console.log(maxamp);
 
+    // 'd' query param (1-10) sets squiggle complexity: higher = tighter, busier wiggles. 5 = original look.
+    var cx = Math.min(10, Math.max(1, Number(qcomplexity) || 5));
+    var freq = cx / 5;
+
     points = new Point(0,wy)
     lines.add(points);
 
-    for (wx=10;wx<wide-10;wx=(wx+Math.floor(noise.get(wx/10,wy/9)*100))){
-        wy=centerline+Math.floor(maxamp-(noise.get(wx/10,wy/9)*(maxamp*2)))
+    for (wx=10;wx<wide-10;wx=(wx+Math.max(3,Math.floor(noise.get(wx/10*freq,wy/9*freq)*100/freq)))){
+        wy=centerline+Math.floor(maxamp-(noise.get(wx/10*freq,wy/9*freq)*(maxamp*2)))
         points = new Point(wx,wy)
         lines.add(points);
         //console.log(wx,wy);
