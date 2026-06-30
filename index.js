@@ -296,6 +296,13 @@ var renderTime;
 
     paper.view.autoUpdate = false;
 
+    // Clipper cold-start fix: the very first boolean op silently returns empty
+    // if it runs before paper.js has yielded/rendered once, which would make the
+    // first layer's frame empty (artwork renders one layer short). Force one
+    // render + event-loop yield so the first real op below isn't the cold one.
+    paper.view.update();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
     for (z = 0; z < stacks; z++) {
     px=0; py=0;pz=pz+prange;
     
