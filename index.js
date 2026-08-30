@@ -42,6 +42,8 @@ if(new URLSearchParams(window.location.search).get('s')){qsize = new URLSearchPa
 var qcomplexity = R.random_int(1,10);
 if(new URLSearchParams(window.location.search).get('d')){qcomplexity = new URLSearchParams(window.location.search).get('d')}; //size
 
+
+
 var qorientation =R.random_int(1,2) < 2 ? "portrait" : "landscape";
 var qframecolor = R.random_int(0,3) < 1 ? "White" : R.random_int(1,3) < 2 ? "Mocha" : "Random";
 var qtype = "Squiggle"; console.log(qtype);
@@ -52,8 +54,8 @@ console.log("qcetner"+qcenter);
 var qmatwidth = R.random_int(50,75);
 var qnwaves = R.random_int(1,6);console.log(qnwaves);
 var qaspectratio = "4:5";
-if(new URLSearchParams(window.location.search).get('ratio')){qaspectratio = new URLSearchParams(window.location.search).get('ratio')}; //size
-console.log(qaspectratio);
+if(new URLSearchParams(window.location.search).get('aspect')){qaspect = new URLSearchParams(window.location.search).get('aspect')}; //size
+console.log(qaspect);
 
 //FXparams
 
@@ -80,7 +82,7 @@ definitions = [
         id: "aspectratio",
         name: "Aspect ratio",
         type: "select",
-        default: qaspectratio,
+        default: qaspect,
         //options: {options: ["1:1","circle","4:5"]},
         options: {options: ["1:1", "2:5","3:5","4:5","54:86","296:420"]},
     },
