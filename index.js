@@ -53,7 +53,7 @@ if (qorientation=="portrait"){qcenter = R.random_int(300,700)}else{qcenter = R.r
 console.log("qcetner"+qcenter);
 var qmatwidth = R.random_int(50,75);
 var qnwaves = R.random_int(1,6);console.log(qnwaves);
-var qaspectratio = "4:5";
+var qaspect = "4:5";
 if(new URLSearchParams(window.location.search).get('aspect')){qaspect = new URLSearchParams(window.location.search).get('aspect')}; //size
 console.log(qaspect);
 
@@ -225,6 +225,21 @@ var colors = []; var palette = [];
 // set a pallete based on color schemes
 var newPalette = [];
 newPalette = this[$fx.getParam('colors1')].concat(this[$fx.getParam('colors2')],this[$fx.getParam('colors3')]);
+// pal: the exact paper colors to draw from, as "Name:HEX" pairs separated by commas
+// (the studio sends the colors in stock for the chosen tones). It replaces the named
+// palettes above; without it the generator works as before.
+var qpal = parseColorList(new URLSearchParams(window.location.search).get('pal'));
+if (qpal.length) newPalette = qpal;
+function parseColorList(s){
+    if (!s) return [];
+    return s.split(',').map(function(entry){
+        var i = entry.lastIndexOf(':');
+        var name = (i >= 0 ? entry.slice(0, i) : '').trim();
+        var hex = (i >= 0 ? entry.slice(i+1) : entry).trim().replace(/^#/, '').toUpperCase();
+        if (!/^[0-9A-F]{6}$/.test(hex)) return null;
+        return {"Hex": "#"+hex, "Name": name || "#"+hex};
+    }).filter(function(c){ return c; });
+}
 for (c=0; c<numofcolors; c=c+1){palette[c] = newPalette[R.random_int(0, newPalette.length-1)]}  
 console.log(newPalette);
 
@@ -238,6 +253,9 @@ console.log(colors);
 
 if ($fx.getParam('framecolor')=="White"){colors[stacks-1]={"Hex":"#FFFFFF", "Name":"Smooth White"}};
 if ($fx.getParam('framecolor')=="Mocha"){colors[stacks-1]={"Hex":"#4C4638", "Name":"Mocha"}};
+// fc: the color of the top (frame) layer, as "Name:HEX". Overrides the frame color above.
+var qfc = parseColorList(new URLSearchParams(window.location.search).get('fc'));
+if (qfc.length) colors[stacks-1] = qfc[0];
 
 
 var woodframe = new Path();var framegap = new Path();
